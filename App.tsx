@@ -342,11 +342,20 @@ const formatAutoInputValue = (val: number): string => {
 
 const createInitialRegimeState = (
   incoterm: Incoterm,
-  tauxEurMad: number = 0
+  tauxEurMad: number = 0,
+  regime?: Regime
 ): RegimeFormState => {
   const cfg = INCOTERM_CONFIGS[incoterm];
   const defaultFretEUR = cfg.defaultFretGlobalEUR;
   const defaultFretMAD = Number((defaultFretEUR * tauxEurMad).toFixed(3));
+  const defaultArticlesAT =
+    incoterm === Incoterm.CFR && regime === Regime.MIXED_312
+      ? [
+          { ...createInitialArticle(1), designation: 'CAISSES EN P.V.C' },
+          { ...createInitialArticle(2), designation: 'PALETTES EN P.V.C' }
+        ]
+      : [createInitialArticle(1)];
+
   return {
     logistics: {
       fretGlobalEUR: defaultFretEUR,
@@ -356,7 +365,7 @@ const createInitialRegimeState = (
       tauxEurMad
     },
     articles023: [createInitialArticle(1)],
-    articlesAT: [createInitialArticle(1)],
+    articlesAT: defaultArticlesAT,
     rawInputs: {
       'log-royaltiesMAD': cfg.defaultRoyaltiesMAD.toString(),
       'log-assuranceTaux': cfg.defaultAssuranceTaux.toString().replace('.', ','),
@@ -371,10 +380,10 @@ const createInitialIncotermRegimes = (
   incoterm: Incoterm,
   tauxEurMad: number = 0
 ): Record<Regime, RegimeFormState> => ({
-  [Regime.ONLY_023]: createInitialRegimeState(incoterm, tauxEurMad),
-  [Regime.ONLY_311]: createInitialRegimeState(incoterm, tauxEurMad),
-  [Regime.MIXED_312]: createInitialRegimeState(incoterm, tauxEurMad),
-  [Regime.MIXED_311]: createInitialRegimeState(incoterm, tauxEurMad)
+  [Regime.ONLY_023]: createInitialRegimeState(incoterm, tauxEurMad, Regime.ONLY_023),
+  [Regime.ONLY_311]: createInitialRegimeState(incoterm, tauxEurMad, Regime.ONLY_311),
+  [Regime.MIXED_312]: createInitialRegimeState(incoterm, tauxEurMad, Regime.MIXED_312),
+  [Regime.MIXED_311]: createInitialRegimeState(incoterm, tauxEurMad, Regime.MIXED_311)
 });
 
 interface ArticleTableCardProps {
@@ -469,14 +478,61 @@ const ArticleTableCard: React.FC<ArticleTableCardProps> = ({
                 </div>
 
                 <div className="md:col-span-2">
-                  <label className="block text-xs font-medium text-slate-500 mb-1">
+                  <label
+                    htmlFor={`valeur-${type}-${art.id}`}
+                    className="block text-xs font-medium text-slate-500 mb-1"
+                  >
                     Valeur (€)
                   </label>
                   <input
+                    id={`valeur-${type}-${art.id}`}
                     type="text"
                     inputMode="decimal"
                     value={rawInputs[`${type}-${art.id}-valeurEUR`] ?? (art.valeurEUR ? art.valeurEUR.toString() : '')}
                     onChange={e => onUpdate(type, art.id, 'valeurEUR', e.target.value)}
+                    onKeyDown={e => {
+                      if (e.key === 'Tab' && !e.shiftKey && config.code === Incoterm.CFR) {
+                        const normalized = (art.designation || '')
+                          .trim()
+                          .toUpperCase()
+                          .replace(/\s+/g, ' ');
+                        const isCaisses =
+                          normalized.includes('CAISSES EN P.V.C') ||
+                          normalized.includes('CAISSES EN PVC') ||
+                          normalized.includes('CAISSES EN PCV') ||
+                          normalized.includes('CAISSE EN P.V.C') ||
+                          normalized.includes('CAISSE EN PVC') ||
+                          normalized.includes('CAISSE EN PCV');
+                        if (isCaisses) {
+                          const isPaletteItem = (item: Article) => {
+                            const n = (item.designation || '')
+                              .trim()
+                              .toUpperCase()
+                              .replace(/\s+/g, ' ');
+                            return (
+                              n.includes('PALETTES EN P.V.C') ||
+                              n.includes('PALETTES EN PVC') ||
+                              n.includes('PALETTES EN PCV') ||
+                              n.includes('PALETTE EN P.V.C') ||
+                              n.includes('PALETTE EN PVC') ||
+                              n.includes('PALETTE EN PCV')
+                            );
+                          };
+                          const targetPalette =
+                            list.slice(idx + 1).find(isPaletteItem) || list.find(isPaletteItem);
+                          if (targetPalette) {
+                            const targetInput = document.getElementById(
+                              `valeur-${type}-${targetPalette.id}`
+                            ) as HTMLInputElement | null;
+                            if (targetInput) {
+                              e.preventDefault();
+                              targetInput.focus();
+                              targetInput.select();
+                            }
+                          }
+                        }
+                      }
+                    }}
                     className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-sm font-mono tabular-nums text-slate-900 outline-none focus:border-blue-700 focus:ring-2 focus:ring-blue-700/10"
                     placeholder="0,00"
                   />
@@ -888,7 +944,7 @@ const App: React.FC = () => {
       ...prev,
       [activeIncoterm]: {
         ...prev[activeIncoterm],
-        [activeRegime]: createInitialRegimeState(activeIncoterm, globalTauxEurMad)
+        [activeRegime]: createInitialRegimeState(activeIncoterm, globalTauxEurMad, activeRegime)
       }
     }));
   }, [activeIncoterm, activeRegime, globalTauxEurMad]);

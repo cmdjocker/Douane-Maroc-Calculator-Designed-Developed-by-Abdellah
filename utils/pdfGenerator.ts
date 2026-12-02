@@ -123,7 +123,7 @@ export const generatePDFReport = (
         fretLabel,
         has023 ? fmtExactMAD(r023!.fretMAD) : '',
         hasAT ? fmtExactMAD(rAT!.fretMAD) : '',
-        fmtRoundedMAD(result.totalFretMAD)
+        fmtExactMAD(result.totalFretMAD)
       )
     );
   }
