@@ -13,8 +13,9 @@ export const generatePDFReport = (
   const emeraldGreen: [number, number, number] = [5, 150, 105];
   const slateDark: [number, number, number] = [30, 41, 59];
 
-  // Exact 2-decimal formatters for component rows & columns
-  const fmtExactMAD = (val: number) => `${formatDecimal(val, 2)} DH`;
+  // Exact 3-decimal formatters for MAD calculation components; 2-decimal for EUR and KG
+  const fmtExactMAD = (val: number) => `${formatDecimal(val, 3)} DH`;
+  const fmtExactMADNum = (val: number) => formatDecimal(val, 3);
   const fmtExactNum = (val: number) => formatDecimal(val, 2);
   const fmtEUR = (val: number) => `${formatDecimal(val, 2)} €`;
   const fmtKG = (val: number) => `${formatDecimal(val, 2)} KG`;
@@ -82,7 +83,7 @@ export const generatePDFReport = (
         : ['ÉLÉMENTS DE CALCUL', 'DUM 023', 'TOTAL GÉNÉRAL']
   ];
 
-  const fretLabel = 'Fret (MAD)';
+  const fretLabel = isCFR ? 'Fret (MAD) (Inclus CFR)' : 'Fret (MAD)';
 
   const makeSummaryRow = (
     label: string,
@@ -208,89 +209,123 @@ export const generatePDFReport = (
     }
   });
 
-  // Helper function to render article tables: exact 2 decimals for components, rounded ONLY for VD Article
+  // Detail breakdown helper (DUM 023 + DUM 312 Emballages / AT) — without CV (MAD) column
+  let nextDetailY = doc.lastAutoTable.finalY + 9;
+  const isFilledArticle = (a: ArticleResult) =>
+    a.valeurEUR > 0 || a.poidsBrut > 0 || !/^Article #\d+$/i.test(a.designation.trim());
+
+  const reconcileRoundedArticleVDs = (articles: ArticleResult[]): number[] => {
+    if (articles.length === 0) return [];
+    const targetTotal = Math.round(articles.reduce((s, a) => s + a.valeurDouaneArticle, 0));
+    const rounded = articles.map(a => Math.round(a.valeurDouaneArticle));
+    let diff = targetTotal - rounded.reduce((s, v) => s + v, 0);
+
+    if (diff !== 0) {
+      const indicesByResidual = articles
+        .map((a, idx) => ({
+          idx,
+          residual: a.valeurDouaneArticle - rounded[idx]
+        }))
+        .sort((a, b) => (diff > 0 ? b.residual - a.residual : a.residual - b.residual));
+
+      const step = diff > 0 ? 1 : -1;
+      let cursor = 0;
+      while (diff !== 0 && indicesByResidual.length > 0) {
+        const targetIdx = indicesByResidual[cursor % indicesByResidual.length].idx;
+        rounded[targetIdx] += step;
+        diff -= step;
+        cursor += 1;
+      }
+    }
+
+    return rounded;
+  };
+
   const renderArticleTable = (
     title: string,
     articles: ArticleResult[],
     color: [number, number, number]
   ) => {
-    yPos = doc.lastAutoTable.finalY + 11;
-    if (yPos > 235) {
+    if (nextDetailY > 235) {
       doc.addPage();
-      yPos = 20;
+      nextDetailY = 20;
     }
 
     doc.setTextColor(...color);
     doc.setFontSize(10.5);
     doc.setFont('helvetica', 'bold');
-    doc.text(title, 15, yPos);
-    yPos += 4;
+    doc.text(title, 15, nextDetailY);
+    nextDetailY += 4;
 
     const showFretCol = !isDAT;
     const showAcconageCol = !isDAT;
+    const weightColHeader = isCFR ? 'Poids Net' : 'Poids Brut';
 
-    const headCols = ['Art.', 'Désignation', 'Valeur (€)', 'CV (MAD)'];
+    const headCols = ['Art.', 'Désignation', weightColHeader, 'Valeur (€)'];
     if (showFretCol) headCols.push('Fret (MAD)');
     headCols.push('Assur. (MAD)');
     if (showAcconageCol) headCols.push('Acconage');
     headCols.push('VD Article');
 
-    const articleRows = articles.map(art => {
+    const reconciledVDs = reconcileRoundedArticleVDs(articles);
+
+    const articleRows = articles.map((art, idx) => {
       const r: string[] = [
         `#${art.id}`,
         art.designation,
-        fmtExactNum(art.valeurEUR),
-        fmtExactNum(art.contreValeurMAD)
+        fmtExactNum(art.poidsBrut),
+        fmtExactNum(art.valeurEUR)
       ];
-      if (showFretCol) r.push(fmtExactNum(art.fretProRataMAD));
-      r.push(fmtExactNum(art.assuranceMAD));
-      if (showAcconageCol) r.push(fmtExactNum(art.partRoyaltiesMAD));
-      r.push(fmtRoundedNum(art.valeurDouaneArticle));
+      if (showFretCol) r.push(fmtExactMADNum(art.fretProRataMAD));
+      r.push(fmtExactMADNum(art.assuranceMAD));
+      if (showAcconageCol) r.push(fmtExactMADNum(art.partRoyaltiesMAD));
+      r.push(fmtRoundedNum(reconciledVDs[idx]));
       return r;
     });
 
+    const sumWeight = articles.reduce((s, a) => s + a.poidsBrut, 0);
     const sumEUR = articles.reduce((s, a) => s + a.valeurEUR, 0);
-    const sumCV = articles.reduce((s, a) => s + a.contreValeurMAD, 0);
     const sumFret = articles.reduce((s, a) => s + a.fretProRataMAD, 0);
     const sumAssur = articles.reduce((s, a) => s + a.assuranceMAD, 0);
     const sumAcc = articles.reduce((s, a) => s + a.partRoyaltiesMAD, 0);
-    const sumVD = articles.reduce((s, a) => s + Math.round(a.valeurDouaneArticle), 0);
+    const sumVD = reconciledVDs.reduce((s, v) => s + v, 0);
 
     const footRow: string[] = [
       '',
       'TOTAL',
-      fmtExactNum(sumEUR),
-      fmtExactNum(sumCV)
+      fmtExactNum(sumWeight),
+      fmtExactNum(sumEUR)
     ];
-    if (showFretCol) footRow.push(fmtExactNum(sumFret));
-    footRow.push(fmtExactNum(sumAssur));
-    if (showAcconageCol) footRow.push(fmtExactNum(sumAcc));
+    if (showFretCol) footRow.push(fmtExactMADNum(sumFret));
+    footRow.push(fmtExactMADNum(sumAssur));
+    if (showAcconageCol) footRow.push(fmtExactMADNum(sumAcc));
     footRow.push(fmtRoundedMAD(sumVD));
 
     autoTable(doc, {
-      startY: yPos,
+      startY: nextDetailY,
+      margin: { left: 15, right: 15 },
       head: [headCols],
       body: articleRows,
       foot: [footRow],
       theme: 'striped',
-      headStyles: { fillColor: color, halign: 'center', fontSize: 8, cellPadding: 2.8 },
+      headStyles: { fillColor: color, halign: 'center', fontSize: 7.5, cellPadding: 2.5 },
       footStyles: {
         fillColor: [241, 245, 249],
         textColor: [15, 23, 42],
         fontStyle: 'bold',
         halign: 'right',
-        fontSize: 8,
-        cellPadding: 3
+        fontSize: 7.5,
+        cellPadding: 2.7
       },
       styles: {
-        fontSize: 7.8,
+        fontSize: 7.5,
         halign: 'right',
-        cellPadding: 2.4,
+        cellPadding: 2.3,
         font: 'helvetica',
         valign: 'middle'
       },
       columnStyles: {
-        0: { halign: 'center', fontStyle: 'bold', cellWidth: 12 },
+        0: { halign: 'center', fontStyle: 'bold', cellWidth: 10 },
         1: { halign: 'left', cellWidth: 'auto' }
       },
       didParseCell: (data: any) => {
@@ -299,19 +334,29 @@ export const generatePDFReport = (
         }
       }
     });
+
+    nextDetailY = doc.lastAutoTable.finalY + 9;
   };
 
-  if (isMixed) {
-    renderArticleTable('2. DÉTAIL DES ARTICLES — DUM 023', result.perArticle023, navyBlue);
-    renderArticleTable(`3. DÉTAIL DES ARTICLES — ${atDUMName}`, result.perArticleAT, emeraldGreen);
-  } else if (hasAT) {
-    renderArticleTable(`2. ANALYSE DÉTAILLÉE PAR ARTICLE (${atDUMName})`, result.perArticleAT, emeraldGreen);
-  } else {
-    renderArticleTable('2. ANALYSE DÉTAILLÉE PAR ARTICLE (DUM 023)', result.perArticle023, navyBlue);
+  const filled023 = has023 ? result.perArticle023.filter(isFilledArticle) : [];
+  const filledAT = hasAT ? result.perArticleAT.filter(isFilledArticle) : [];
+
+  let sectionNum = 2;
+  if (filled023.length > 0) {
+    renderArticleTable(`${sectionNum}. DÉTAIL DES ARTICLES — DUM 023`, filled023, navyBlue);
+    sectionNum += 1;
+  }
+
+  if (filledAT.length > 0) {
+    const titleAT =
+      regime === Regime.MIXED_312
+        ? `${sectionNum}. DÉTAIL DES EMBALLAGES — ${atDUMName}`
+        : `${sectionNum}. DÉTAIL DES ARTICLES — ${atDUMName}`;
+    renderArticleTable(titleAT, filledAT, emeraldGreen);
   }
 
   // Grand Total Summary Box at bottom
-  yPos = doc.lastAutoTable.finalY + 10;
+  yPos = nextDetailY + 1;
   if (yPos > 258) {
     doc.addPage();
     yPos = 20;

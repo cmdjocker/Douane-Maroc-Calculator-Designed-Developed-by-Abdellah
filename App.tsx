@@ -50,6 +50,7 @@ interface IncotermMeta {
   showAssurance: boolean;
   defaultAssuranceTaux: number;
   defaultRoyaltiesMAD: number;
+  defaultFretGlobalEUR: number;
   weightLabel: string;
   theme: TabColorTheme;
 }
@@ -66,6 +67,7 @@ const INCOTERM_CONFIGS: Record<Incoterm, IncotermMeta> = {
     showAssurance: true,
     defaultAssuranceTaux: 0.5,
     defaultRoyaltiesMAD: 2300,
+    defaultFretGlobalEUR: 0,
     weightLabel: 'Brut (KG)',
     theme: {
       active: 'bg-blue-700 text-white border-blue-700 shadow-sm',
@@ -79,14 +81,15 @@ const INCOTERM_CONFIGS: Record<Incoterm, IncotermMeta> = {
   [Incoterm.CFR]: {
     code: Incoterm.CFR,
     label: 'Cost and Freight',
-    formula: 'VD = (Valeur € × Taux) + Fret + Assurance (0,5% sur CV + Fret) + Acconage',
+    formula: 'VD = (Valeur € × Taux) + Assurance (0,5% sur CV) + Acconage · Fret déjà inclus dans CFR',
     description:
-      'Calcul standard avec fret, assurance (0,5% par défaut) et acconage. Laissez le fret à 0 s’il est déjà inclus dans la facture.',
+      'En mode CFR, le fret est déjà inclus dans la valeur marchandise (non ajouté à la VD), tout en restant saisi, réparti par article et affiché.',
     showFreight: true,
     showAcconage: true,
     showAssurance: true,
     defaultAssuranceTaux: 0.5,
     defaultRoyaltiesMAD: 2300,
+    defaultFretGlobalEUR: 3500,
     weightLabel: 'Net (KG)',
     theme: {
       active: 'bg-amber-600 text-white border-amber-600 shadow-sm',
@@ -108,6 +111,7 @@ const INCOTERM_CONFIGS: Record<Incoterm, IncotermMeta> = {
     showAssurance: true,
     defaultAssuranceTaux: 0.5,
     defaultRoyaltiesMAD: 2300,
+    defaultFretGlobalEUR: 0,
     weightLabel: 'Brut (KG)',
     theme: {
       active: 'bg-teal-700 text-white border-teal-700 shadow-sm',
@@ -129,6 +133,7 @@ const INCOTERM_CONFIGS: Record<Incoterm, IncotermMeta> = {
     showAssurance: true,
     defaultAssuranceTaux: 0.5,
     defaultRoyaltiesMAD: 2300,
+    defaultFretGlobalEUR: 0,
     weightLabel: 'Brut (KG)',
     theme: {
       active: 'bg-indigo-700 text-white border-indigo-700 shadow-sm',
@@ -150,6 +155,7 @@ const INCOTERM_CONFIGS: Record<Incoterm, IncotermMeta> = {
     showAssurance: true,
     defaultAssuranceTaux: 0.5,
     defaultRoyaltiesMAD: 2300,
+    defaultFretGlobalEUR: 0,
     weightLabel: 'Brut (KG)',
     theme: {
       active: 'bg-slate-700 text-white border-slate-700 shadow-sm',
@@ -171,6 +177,7 @@ const INCOTERM_CONFIGS: Record<Incoterm, IncotermMeta> = {
     showAssurance: true,
     defaultAssuranceTaux: 0.5,
     defaultRoyaltiesMAD: 0,
+    defaultFretGlobalEUR: 0,
     weightLabel: 'Brut (KG)',
     theme: {
       active: 'bg-emerald-700 text-white border-emerald-700 shadow-sm',
@@ -255,14 +262,12 @@ const INCOTERM_ORDER: Incoterm[] = [
 ];
 
 const REGIME_ORDER: Regime[] = [
+  Regime.MIXED_312,
   Regime.ONLY_023,
   Regime.ONLY_311,
-  Regime.MIXED_312,
   Regime.MIXED_311
 ];
 
-const DEFAULT_EUR_MAD = 10.85;
-const TAUX_STORAGE_KEY = 'douane_maroc_taux_eur_mad_v1';
 const SAVED_PRODUCTS_STORAGE_KEY = 'douane_maroc_saved_designations_v2';
 const LEGACY_SAVED_PRODUCTS_STORAGE_KEY = 'douane_maroc_saved_designations_v1';
 
@@ -301,15 +306,51 @@ interface RegimeFormState {
   result: CalculationResult | null;
 }
 
+const getAutoNetKgForCFR = (designation: string, valeurEUR: number): number | null => {
+  const normalized = designation.trim().toUpperCase().replace(/\s+/g, ' ');
+  if (!normalized) return null;
+
+  if (
+    normalized.includes('CAISSES EN P.V.C') ||
+    normalized.includes('CAISSES EN PVC') ||
+    normalized.includes('CAISSES EN PCV') ||
+    normalized.includes('CAISSE EN P.V.C') ||
+    normalized.includes('CAISSE EN PVC') ||
+    normalized.includes('CAISSE EN PCV')
+  ) {
+    return Number(((valeurEUR || 0) * 2).toFixed(2));
+  }
+
+  if (
+    normalized.includes('PALETTES EN P.V.C') ||
+    normalized.includes('PALETTES EN PVC') ||
+    normalized.includes('PALETTES EN PCV') ||
+    normalized.includes('PALETTE EN P.V.C') ||
+    normalized.includes('PALETTE EN PVC') ||
+    normalized.includes('PALETTE EN PCV')
+  ) {
+    return Number((((valeurEUR || 0) / 12) * 25).toFixed(2));
+  }
+
+  return null;
+};
+
+const formatAutoInputValue = (val: number): string => {
+  if (!val) return '';
+  return Number.isInteger(val) ? val.toString() : val.toFixed(2).replace('.', ',');
+};
+
 const createInitialRegimeState = (
   incoterm: Incoterm,
-  tauxEurMad: number = DEFAULT_EUR_MAD
+  tauxEurMad: number = 0
 ): RegimeFormState => {
   const cfg = INCOTERM_CONFIGS[incoterm];
+  const defaultFretEUR = cfg.defaultFretGlobalEUR;
+  const defaultFretMAD = Number((defaultFretEUR * tauxEurMad).toFixed(3));
   return {
     logistics: {
-      fretGlobalEUR: 0,
-      fretGlobalMAD: 0,
+      fretGlobalEUR: defaultFretEUR,
+      fretGlobalMAD: defaultFretMAD,
       assuranceTaux: cfg.defaultAssuranceTaux,
       royaltiesMAD: cfg.defaultRoyaltiesMAD,
       tauxEurMad
@@ -319,8 +360,8 @@ const createInitialRegimeState = (
     rawInputs: {
       'log-royaltiesMAD': cfg.defaultRoyaltiesMAD.toString(),
       'log-assuranceTaux': cfg.defaultAssuranceTaux.toString().replace('.', ','),
-      'log-fretGlobalEUR': '0',
-      'log-fretGlobalMAD': '0'
+      'log-fretGlobalEUR': defaultFretEUR.toString(),
+      'log-fretGlobalMAD': defaultFretMAD.toString().replace('.', ',')
     },
     result: null
   };
@@ -328,7 +369,7 @@ const createInitialRegimeState = (
 
 const createInitialIncotermRegimes = (
   incoterm: Incoterm,
-  tauxEurMad: number = DEFAULT_EUR_MAD
+  tauxEurMad: number = 0
 ): Record<Regime, RegimeFormState> => ({
   [Regime.ONLY_023]: createInitialRegimeState(incoterm, tauxEurMad),
   [Regime.ONLY_311]: createInitialRegimeState(incoterm, tauxEurMad),
@@ -344,6 +385,7 @@ interface ArticleTableCardProps {
   totalGlobalPb: number;
   logistics: GlobalLogistics;
   rawInputs: Record<string, string>;
+  autoFretById: Record<number, number>;
   savedProducts: string[];
   onRemoveSavedProduct: (product: string) => void;
   onUpdate: (type: '023' | 'AT', id: number, field: keyof Article, value: string) => void;
@@ -359,6 +401,7 @@ const ArticleTableCard: React.FC<ArticleTableCardProps> = ({
   totalGlobalPb,
   logistics,
   rawInputs,
+  autoFretById,
   savedProducts,
   onRemoveSavedProduct,
   onUpdate,
@@ -367,6 +410,7 @@ const ArticleTableCard: React.FC<ArticleTableCardProps> = ({
 }) => {
   const isAT = type === 'AT';
   const isDAT = config.code === Incoterm.DAT;
+  const [focusedFretId, setFocusedFretId] = useState<number | null>(null);
 
   return (
     <section className="bg-white border border-slate-200 rounded-xl">
@@ -438,21 +482,46 @@ const ArticleTableCard: React.FC<ArticleTableCardProps> = ({
                   />
                 </div>
 
-                {config.showFreight && (
-                  <div className="md:col-span-2">
-                    <label className="block text-xs font-medium text-slate-500 mb-1">
-                      Fret (€)
-                    </label>
-                    <input
-                      type="text"
-                      inputMode="decimal"
-                      value={rawInputs[`${type}-${art.id}-fretEUR`] ?? (art.fretEUR ? art.fretEUR.toString() : '')}
-                      onChange={e => onUpdate(type, art.id, 'fretEUR', e.target.value)}
-                      className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-sm font-mono tabular-nums text-slate-900 outline-none focus:border-blue-700 focus:ring-2 focus:ring-blue-700/10"
-                      placeholder="Auto"
-                    />
-                  </div>
-                )}
+                {config.showFreight && (() => {
+                  const fretKey = `${type}-${art.id}-fretEUR`;
+                  const rawManual = rawInputs[fretKey] ?? '';
+                  const isManualFret = rawManual.trim() !== '' && (art.fretEUR || 0) > 0;
+                  const autoFret = autoFretById[art.id] ?? 0;
+                  const isFretFocused = focusedFretId === art.id;
+                  const fretInputValue =
+                    isManualFret || isFretFocused
+                      ? rawManual
+                      : autoFret > 0
+                        ? autoFret.toFixed(2).replace('.', ',')
+                        : '';
+
+                  return (
+                    <div className="md:col-span-2">
+                      <label className="block text-xs font-medium text-slate-500 mb-1">
+                        Fret (€)
+                        {isManualFret ? (
+                          <span className="ml-1 text-[10px] text-amber-700 font-semibold">· Manuel</span>
+                        ) : autoFret > 0 ? (
+                          <span className="ml-1 text-[10px] text-blue-700 font-semibold">· Auto</span>
+                        ) : null}
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={fretInputValue}
+                        onFocus={() => setFocusedFretId(art.id)}
+                        onBlur={() => setFocusedFretId(null)}
+                        onChange={e => onUpdate(type, art.id, 'fretEUR', e.target.value)}
+                        className={`w-full border rounded-lg px-3 py-2 text-sm font-mono tabular-nums outline-none focus:border-blue-700 focus:ring-2 focus:ring-blue-700/10 ${
+                          !isManualFret && autoFret > 0
+                            ? 'bg-blue-50/40 border-blue-200 text-blue-950 font-medium'
+                            : 'bg-white border-slate-200 text-slate-900'
+                        }`}
+                        placeholder={autoFret > 0 ? autoFret.toFixed(2).replace('.', ',') : 'Auto'}
+                      />
+                    </div>
+                  );
+                })()}
 
                 <div className="md:col-span-2">
                   <label className="block text-xs font-medium text-slate-500 mb-1">
@@ -474,7 +543,7 @@ const ArticleTableCard: React.FC<ArticleTableCardProps> = ({
                       Assurance {formatDecimal(logistics.assuranceTaux, 2)}% · VD Estimée
                     </label>
                     <div className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs font-mono tabular-nums text-slate-700 flex items-center justify-between gap-2">
-                      <span>{formatDecimal(assuranceArt, 2)} DH</span>
+                      <span>{formatDecimal(assuranceArt, 3)} DH</span>
                       <span className="font-semibold text-blue-900">{formatRounded(vdDatPreview)} DH</span>
                     </div>
                   </div>
@@ -484,7 +553,7 @@ const ArticleTableCard: React.FC<ArticleTableCardProps> = ({
                       Acconage (DH)
                     </label>
                     <div className="bg-emerald-50/60 border border-emerald-200 rounded-lg px-3 py-2 text-sm font-mono tabular-nums font-medium text-emerald-800 truncate">
-                      {formatDecimal(acconageArt, 2)} DH
+                      {formatDecimal(acconageArt, 3)} DH
                     </div>
                   </div>
                 )}
@@ -511,68 +580,38 @@ const ArticleTableCard: React.FC<ArticleTableCardProps> = ({
 };
 
 const App: React.FC = () => {
-  const [activeIncoterm, setActiveIncoterm] = useState<Incoterm>(Incoterm.FOB);
-  const [activeRegimeByIncoterm, setActiveRegimeByIncoterm] = useState<Record<Incoterm, Regime>>({
-    [Incoterm.FOB]: Regime.ONLY_023,
-    [Incoterm.CFR]: Regime.ONLY_023,
-    [Incoterm.CIF]: Regime.ONLY_023,
-    [Incoterm.DAP]: Regime.ONLY_023,
-    [Incoterm.EXW]: Regime.ONLY_023,
-    [Incoterm.DAT]: Regime.ONLY_023
+  const [activeIncoterm, setActiveIncoterm] = useState<Incoterm | null>(null);
+  const [activeRegimeByIncoterm, setActiveRegimeByIncoterm] = useState<
+    Record<Incoterm, Regime | null>
+  >({
+    [Incoterm.FOB]: null,
+    [Incoterm.CFR]: null,
+    [Incoterm.CIF]: null,
+    [Incoterm.DAP]: null,
+    [Incoterm.EXW]: null,
+    [Incoterm.DAT]: null
   });
 
-  const [hadSavedRateOnMount] = useState<boolean>(() => {
-    try {
-      const saved = localStorage.getItem(TAUX_STORAGE_KEY);
-      return !!(saved && saved.trim().length > 0);
-    } catch {
-      return false;
-    }
-  });
-
-  const [globalTauxInput, setGlobalTauxInput] = useState<string>(() => {
-    try {
-      const saved = localStorage.getItem(TAUX_STORAGE_KEY);
-      if (saved && saved.trim().length > 0) return saved;
-    } catch {
-      // Ignore storage read errors
-    }
-    return DEFAULT_EUR_MAD.toString().replace('.', ',');
-  });
+  // Taux de change Global EUR / MAD : vide par défaut et saisi obligatoirement par l'utilisateur
+  const [globalTauxInput, setGlobalTauxInput] = useState<string>('');
   const [isFetchingRate, setIsFetchingRate] = useState(false);
   const [rateMeta, setRateMeta] = useState<{ dateLabel: string; source: string } | null>(null);
   const [rateError, setRateError] = useState<string | null>(null);
+  const [tauxValidationError, setTauxValidationError] = useState<string | null>(null);
 
   const globalTauxEurMad = useMemo(
     () => sanitizeNumericInput(globalTauxInput),
     [globalTauxInput]
   );
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(TAUX_STORAGE_KEY, globalTauxInput);
-    } catch {
-      // Ignore storage write errors
-    }
-  }, [globalTauxInput]);
-
-  const [tabStates, setTabStates] = useState<Record<Incoterm, Record<Regime, RegimeFormState>>>(() => {
-    let initialTaux = DEFAULT_EUR_MAD;
-    try {
-      const saved = localStorage.getItem(TAUX_STORAGE_KEY);
-      if (saved && saved.trim().length > 0) initialTaux = sanitizeNumericInput(saved);
-    } catch {
-      // Ignore storage read errors
-    }
-    return {
-      [Incoterm.FOB]: createInitialIncotermRegimes(Incoterm.FOB, initialTaux),
-      [Incoterm.CFR]: createInitialIncotermRegimes(Incoterm.CFR, initialTaux),
-      [Incoterm.CIF]: createInitialIncotermRegimes(Incoterm.CIF, initialTaux),
-      [Incoterm.DAP]: createInitialIncotermRegimes(Incoterm.DAP, initialTaux),
-      [Incoterm.EXW]: createInitialIncotermRegimes(Incoterm.EXW, initialTaux),
-      [Incoterm.DAT]: createInitialIncotermRegimes(Incoterm.DAT, initialTaux)
-    };
-  });
+  const [tabStates, setTabStates] = useState<Record<Incoterm, Record<Regime, RegimeFormState>>>(() => ({
+    [Incoterm.FOB]: createInitialIncotermRegimes(Incoterm.FOB, 0),
+    [Incoterm.CFR]: createInitialIncotermRegimes(Incoterm.CFR, 0),
+    [Incoterm.CIF]: createInitialIncotermRegimes(Incoterm.CIF, 0),
+    [Incoterm.DAP]: createInitialIncotermRegimes(Incoterm.DAP, 0),
+    [Incoterm.EXW]: createInitialIncotermRegimes(Incoterm.EXW, 0),
+    [Incoterm.DAT]: createInitialIncotermRegimes(Incoterm.DAT, 0)
+  }));
 
   const [savedProducts, setSavedProducts] = useState<string[]>(() => {
     try {
@@ -613,14 +652,26 @@ const App: React.FC = () => {
     }
   }, [savedProducts]);
 
-  const activeRegime = activeRegimeByIncoterm[activeIncoterm];
-  const currentTab = tabStates[activeIncoterm][activeRegime];
-  const config = INCOTERM_CONFIGS[activeIncoterm];
-  const regimeConfig = REGIME_CONFIGS[activeRegime];
-  const { logistics, articles023, articlesAT, rawInputs, result } = currentTab;
+  const activeRegime = activeIncoterm ? activeRegimeByIncoterm[activeIncoterm] : null;
+  const currentTab =
+    activeIncoterm && activeRegime ? tabStates[activeIncoterm][activeRegime] : null;
+  const config = activeIncoterm ? INCOTERM_CONFIGS[activeIncoterm] : null;
+  const regimeConfig = activeRegime ? REGIME_CONFIGS[activeRegime] : null;
 
-  const has023 = activeRegime !== Regime.ONLY_311;
-  const hasAT = activeRegime !== Regime.ONLY_023;
+  const logistics = currentTab?.logistics ?? {
+    fretGlobalEUR: 0,
+    fretGlobalMAD: 0,
+    assuranceTaux: 0.5,
+    royaltiesMAD: 2300,
+    tauxEurMad: globalTauxEurMad
+  };
+  const articles023 = currentTab?.articles023 ?? [];
+  const articlesAT = currentTab?.articlesAT ?? [];
+  const rawInputs = currentTab?.rawInputs ?? {};
+  const result = currentTab?.result ?? null;
+
+  const has023 = activeRegime !== null && activeRegime !== Regime.ONLY_311;
+  const hasAT = activeRegime !== null && activeRegime !== Regime.ONLY_023;
   const isCFR = activeIncoterm === Incoterm.CFR;
   const isDAT = activeIncoterm === Incoterm.DAT;
   const isCIF = activeIncoterm === Incoterm.CIF;
@@ -630,6 +681,62 @@ const App: React.FC = () => {
     const pbAT = hasAT ? articlesAT.reduce((sum, a) => sum + (a.poidsBrut || 0), 0) : 0;
     return pb023 + pbAT;
   }, [articles023, articlesAT, has023, hasAT]);
+
+  const { autoFretById023, autoFretByIdAT } = useMemo(() => {
+    const map023: Record<number, number> = {};
+    const mapAT: Record<number, number> = {};
+    if (!config?.showFreight || !activeRegime) {
+      return { autoFretById023: map023, autoFretByIdAT: mapAT };
+    }
+
+    const effectiveFretGlobalEUR =
+      (logistics.fretGlobalEUR || 0) > 0
+        ? logistics.fretGlobalEUR
+        : globalTauxEurMad > 0 && (logistics.fretGlobalMAD || 0) > 0
+          ? logistics.fretGlobalMAD / globalTauxEurMad
+          : 0;
+
+    const list023 = has023 ? articles023 : [];
+    const listAT = hasAT ? articlesAT : [];
+    const allActive = [...list023, ...listAT];
+
+    const manualSumEUR = allActive.reduce(
+      (sum, a) => sum + (a.fretEUR && a.fretEUR > 0 ? a.fretEUR : 0),
+      0
+    );
+    const remainingFretEUR = Math.max(0, effectiveFretGlobalEUR - manualSumEUR);
+    const totalPbAuto = allActive
+      .filter(a => !(a.fretEUR && a.fretEUR > 0))
+      .reduce((sum, a) => sum + (a.poidsBrut || 0), 0);
+
+    for (const a of list023) {
+      if (!(a.fretEUR && a.fretEUR > 0) && totalPbAuto > 0 && (a.poidsBrut || 0) > 0) {
+        map023[a.id] = remainingFretEUR * ((a.poidsBrut || 0) / totalPbAuto);
+      } else {
+        map023[a.id] = 0;
+      }
+    }
+
+    for (const a of listAT) {
+      if (!(a.fretEUR && a.fretEUR > 0) && totalPbAuto > 0 && (a.poidsBrut || 0) > 0) {
+        mapAT[a.id] = remainingFretEUR * ((a.poidsBrut || 0) / totalPbAuto);
+      } else {
+        mapAT[a.id] = 0;
+      }
+    }
+
+    return { autoFretById023: map023, autoFretByIdAT: mapAT };
+  }, [
+    activeRegime,
+    articles023,
+    articlesAT,
+    config?.showFreight,
+    globalTauxEurMad,
+    has023,
+    hasAT,
+    logistics.fretGlobalEUR,
+    logistics.fretGlobalMAD
+  ]);
 
   const persistUsedDesignations = useCallback((items: Article[]) => {
     const newNames = items
@@ -662,7 +769,7 @@ const App: React.FC = () => {
           ...nextRegimeState.logistics,
           tauxEurMad: globalTauxEurMad
         };
-        if (nextRegimeState.result !== null) {
+        if (nextRegimeState.result !== null && globalTauxEurMad > 0) {
           nextRegimeState.result = calculateCustoms(
             nextRegimeState.articles023,
             regime,
@@ -687,6 +794,9 @@ const App: React.FC = () => {
     setGlobalTauxInput(rawValue);
     setRateError(null);
     const nextTaux = sanitizeNumericInput(rawValue);
+    if (nextTaux > 0) {
+      setTauxValidationError(null);
+    }
 
     setTabStates(prev => {
       const next = { ...prev };
@@ -694,7 +804,7 @@ const App: React.FC = () => {
         const nextRegimes = { ...prev[inc] };
         for (const reg of REGIME_ORDER) {
           const tab = prev[inc][reg];
-          const madVal = Number(((tab.logistics.fretGlobalEUR || 0) * nextTaux).toFixed(2));
+          const madVal = Number(((tab.logistics.fretGlobalEUR || 0) * nextTaux).toFixed(3));
           const updatedLogistics: GlobalLogistics = {
             ...tab.logistics,
             tauxEurMad: nextTaux,
@@ -705,9 +815,9 @@ const App: React.FC = () => {
             'log-fretGlobalMAD': madVal.toString().replace('.', ',')
           };
           const updatedResult =
-            tab.result !== null
+            tab.result !== null && nextTaux > 0
               ? calculateCustoms(tab.articles023, reg, inc, updatedLogistics, tab.articlesAT)
-              : null;
+              : tab.result;
 
           nextRegimes[reg] = {
             ...tab,
@@ -737,13 +847,15 @@ const App: React.FC = () => {
     }
   }, [handleGlobalTauxChange]);
 
-  useEffect(() => {
-    if (!hadSavedRateOnMount) {
-      void handleFetchDailyRate();
-    }
-  }, [hadSavedRateOnMount, handleFetchDailyRate]);
-
   const handleCalculate = useCallback(() => {
+    if (globalTauxEurMad <= 0) {
+      setTauxValidationError('Veuillez obligatoirement saisir le Taux de change (EUR / MAD) avant de calculer.');
+      document.getElementById('global-taux-eur-mad')?.focus();
+      return;
+    }
+    if (!activeIncoterm || !activeRegime || !currentTab) return;
+
+    setTauxValidationError(null);
     const activeArticles = [
       ...(has023 ? currentTab.articles023 : []),
       ...(hasAT ? currentTab.articlesAT : [])
@@ -771,6 +883,7 @@ const App: React.FC = () => {
   }, [activeIncoterm, activeRegime, currentTab, globalTauxEurMad, has023, hasAT, persistUsedDesignations]);
 
   const handleReset = useCallback(() => {
+    if (!activeIncoterm || !activeRegime) return;
     setTabStates(prev => ({
       ...prev,
       [activeIncoterm]: {
@@ -781,10 +894,12 @@ const App: React.FC = () => {
   }, [activeIncoterm, activeRegime, globalTauxEurMad]);
 
   const setActiveRegime = (nextRegime: Regime) => {
+    if (!activeIncoterm) return;
     setActiveRegimeByIncoterm(prev => ({ ...prev, [activeIncoterm]: nextRegime }));
   };
 
   const addArticle = (type: '023' | 'AT') => {
+    if (!activeIncoterm || !activeRegime) return;
     updateRegimeState(activeIncoterm, activeRegime, prev => {
       const list = type === '023' ? prev.articles023 : prev.articlesAT;
       const nextId = list.length > 0 ? Math.max(...list.map(a => a.id)) + 1 : 1;
@@ -796,6 +911,7 @@ const App: React.FC = () => {
   };
 
   const removeArticle = (type: '023' | 'AT', id: number) => {
+    if (!activeIncoterm || !activeRegime) return;
     updateRegimeState(activeIncoterm, activeRegime, prev => {
       const list = type === '023' ? prev.articles023 : prev.articlesAT;
       if (list.length <= 1) return prev;
@@ -812,14 +928,35 @@ const App: React.FC = () => {
     field: keyof Article,
     value: string
   ) => {
+    if (!activeIncoterm || !activeRegime) return;
     const inputKey = `${type}-${id}-${field}`;
     updateRegimeState(activeIncoterm, activeRegime, prev => {
       const list = type === '023' ? prev.articles023 : prev.articlesAT;
       const nextRawInputs = { ...prev.rawInputs, [inputKey]: value };
-      const updatedList =
-        field === 'designation'
-          ? list.map(a => (a.id === id ? { ...a, designation: value } : a))
-          : list.map(a => (a.id === id ? { ...a, [field]: sanitizeNumericInput(value) } : a));
+      const updatedList = list.map(a => {
+        if (a.id !== id) return a;
+
+        const nextArticle: Article =
+          field === 'designation'
+            ? { ...a, designation: value }
+            : { ...a, [field]: sanitizeNumericInput(value) };
+
+        if (
+          activeIncoterm === Incoterm.CFR &&
+          (field === 'designation' || field === 'valeurEUR')
+        ) {
+          const autoNetKg = getAutoNetKgForCFR(
+            nextArticle.designation || '',
+            nextArticle.valeurEUR || 0
+          );
+          if (autoNetKg !== null) {
+            nextArticle.poidsBrut = autoNetKg;
+            nextRawInputs[`${type}-${id}-poidsBrut`] = formatAutoInputValue(autoNetKg);
+          }
+        }
+
+        return nextArticle;
+      });
 
       return type === '023'
         ? { ...prev, rawInputs: nextRawInputs, articles023: updatedList }
@@ -828,6 +965,7 @@ const App: React.FC = () => {
   };
 
   const updateLogistics = (field: keyof GlobalLogistics, rawValue: string) => {
+    if (!activeIncoterm || !activeRegime) return;
     const inputKey = `log-${field}`;
     const val = sanitizeNumericInput(rawValue);
 
@@ -836,7 +974,7 @@ const App: React.FC = () => {
       const nextLogistics = { ...prev.logistics, tauxEurMad: globalTauxEurMad, [field]: val };
 
       if (field === 'fretGlobalEUR') {
-        const madVal = Number((val * globalTauxEurMad).toFixed(2));
+        const madVal = Number((val * globalTauxEurMad).toFixed(3));
         nextLogistics.fretGlobalMAD = madVal;
         nextInputs['log-fretGlobalMAD'] = madVal.toString().replace('.', ',');
       } else if (field === 'fretGlobalMAD') {
@@ -857,6 +995,8 @@ const App: React.FC = () => {
   };
 
   const atLabelShort = activeRegime === Regime.MIXED_312 ? 'DUM 312 (AT)' : 'DUM 311 (AT)';
+  const isTauxValid = globalTauxEurMad > 0;
+  const isReadyToCalculate = Boolean(activeIncoterm && activeRegime);
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
@@ -893,8 +1033,13 @@ const App: React.FC = () => {
           <div className="flex items-center gap-3 shrink-0">
             <button
               type="button"
-              onClick={() => result && generatePDFReport(result, activeRegime, activeIncoterm)}
-              disabled={!result}
+              onClick={() =>
+                result &&
+                activeRegime &&
+                activeIncoterm &&
+                generatePDFReport(result, activeRegime, activeIncoterm)
+              }
+              disabled={!result || !activeRegime || !activeIncoterm}
               className="px-4 py-2 text-xs font-semibold rounded-lg bg-amber-500 text-slate-950 hover:bg-amber-400 disabled:opacity-40 disabled:pointer-events-none transition-colors flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <FileDown className="w-4 h-4" />
@@ -905,10 +1050,12 @@ const App: React.FC = () => {
       </header>
 
       <main className="max-w-7xl w-full mx-auto px-6 py-8 flex-1 space-y-6">
-        {/* Global Exchange Rate Bar (shared across all Incoterms & Régimes) */}
+        {/* Global Exchange Rate Bar (mandatory user input, shared across all Incoterms & Régimes) */}
         <section
           aria-label="Taux de change global"
-          className="bg-white border border-slate-200 rounded-xl px-5 py-4 flex flex-col md:flex-row md:items-center justify-between gap-4"
+          className={`bg-white border rounded-xl px-5 py-4 flex flex-col md:flex-row md:items-center justify-between gap-4 ${
+            tauxValidationError ? 'border-rose-400 ring-2 ring-rose-500/15' : 'border-slate-200'
+          }`}
         >
           <div className="flex items-center gap-3">
             <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-700 shrink-0">
@@ -917,18 +1064,22 @@ const App: React.FC = () => {
             <div>
               <label
                 htmlFor="global-taux-eur-mad"
-                className="block text-sm font-bold text-slate-900"
+                className="flex items-center gap-2 text-sm font-bold text-slate-900"
               >
-                Taux de change Global (EUR / MAD)
+                <span>Taux de change Global (EUR / MAD)</span>
+                <span className="text-[11px] font-semibold text-rose-600">* Obligatoire</span>
               </label>
               <p className="text-xs text-slate-500">
-                Appliqué à tous les onglets Incoterms · conservé lors du changement d’onglet.
+                Saisissez le taux de change applicable à tous les onglets Incoterms · conservé lors du changement d’onglet.
                 {rateMeta && (
                   <span className="ml-1.5 text-emerald-700 font-medium">
                     · Taux du {rateMeta.dateLabel} ({rateMeta.source})
                   </span>
                 )}
               </p>
+              {tauxValidationError && (
+                <p className="text-xs font-medium text-rose-600 mt-1">{tauxValidationError}</p>
+              )}
               {rateError && (
                 <p className="text-xs text-rose-600 mt-0.5">{rateError}</p>
               )}
@@ -943,8 +1094,14 @@ const App: React.FC = () => {
                 inputMode="decimal"
                 value={globalTauxInput}
                 onChange={e => handleGlobalTauxChange(e.target.value)}
-                className="w-full bg-amber-50/40 border border-amber-300 rounded-lg pl-3.5 pr-12 py-2.5 text-base font-mono tabular-nums font-bold text-slate-900 outline-none focus:border-blue-700 focus:ring-2 focus:ring-blue-700/10"
-                placeholder="10,85"
+                className={`w-full rounded-lg pl-3.5 pr-12 py-2.5 text-base font-mono tabular-nums font-bold text-slate-900 outline-none border focus:border-blue-700 focus:ring-2 focus:ring-blue-700/10 ${
+                  tauxValidationError
+                    ? 'bg-rose-50/40 border-rose-400'
+                    : isTauxValid
+                      ? 'bg-amber-50/40 border-amber-300'
+                      : 'bg-white border-amber-400'
+                }`}
+                placeholder="Ex: 10,85"
               />
               <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-mono font-semibold text-slate-500 pointer-events-none">
                 MAD
@@ -963,23 +1120,48 @@ const App: React.FC = () => {
           </div>
         </section>
 
-        {/* Level 1: Incoterm Tabs + Level 2: Régime Douanier Sub-Tabs under each Incoterm */}
+        {/* Level 1: Incoterm Tabs + Level 2: Régime Douanier Sub-Tabs under selected Incoterm */}
         <section aria-label="Sélection de l'Incoterm et du Régime" className="bg-white border border-slate-200 rounded-xl p-4 space-y-4">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-100">
             <div>
-              <h1 className="text-lg font-bold text-slate-900">
-                {config.code} ({config.label}) · {regimeConfig.label}
-              </h1>
-              <p className="text-xs text-slate-500 mt-0.5">
-                {config.description}
-              </p>
+              {config && regimeConfig ? (
+                <>
+                  <h1 className="text-lg font-bold text-slate-900">
+                    {config.code} ({config.label}) · {regimeConfig.label}
+                  </h1>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    {config.description}
+                  </p>
+                </>
+              ) : config ? (
+                <>
+                  <h1 className="text-lg font-bold text-slate-900">
+                    {config.code} ({config.label}) · <span className="text-amber-700">Sélectionnez un Régime Douanier</span>
+                  </h1>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    {config.description}
+                  </p>
+                </>
+              ) : (
+                <>
+                  <h1 className="text-lg font-bold text-slate-900 flex items-center gap-2">
+                    <span>Sélection de l’Incoterm</span>
+                    <span className="text-xs font-semibold text-rose-600">* Obligatoire</span>
+                  </h1>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Veuillez choisir un Incoterm ci-dessous, puis sélectionner le Régime Douanier.
+                  </p>
+                </>
+              )}
             </div>
-            <div className="text-xs font-mono text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
-              {config.formula}
-            </div>
+            {config && (
+              <div className="text-xs font-mono text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
+                {config.formula}
+              </div>
+            )}
           </div>
 
-          {/* Incoterm Tab Bar */}
+          {/* Incoterm Tab Bar (none selected by default) */}
           <div
             role="tablist"
             aria-label="Onglets Incoterms"
@@ -1028,122 +1210,125 @@ const App: React.FC = () => {
             })}
           </div>
 
-          {/* Régime Douanier Sub-Tabs under active Incoterm */}
-          <div className="pt-3 border-t border-slate-100">
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-xs font-semibold text-slate-700">
-                Régime Douanier — {activeIncoterm}
-              </span>
-              <span className="text-xs text-slate-400">
-                {regimeConfig.subtitle}
-              </span>
-            </div>
-            <div
-              role="tablist"
-              aria-label={`Régimes douaniers pour ${activeIncoterm}`}
-              className="grid grid-cols-2 sm:grid-cols-4 gap-2.5"
-            >
-              {REGIME_ORDER.map(reg => {
-                const regMeta = REGIME_CONFIGS[reg];
-                const isSelected = activeRegime === reg;
-                const hasRegResult = tabStates[activeIncoterm][reg].result !== null;
-                return (
-                  <button
-                    key={reg}
-                    role="tab"
-                    type="button"
-                    aria-selected={isSelected}
-                    onClick={() => setActiveRegime(reg)}
-                    className={`px-3.5 py-2.5 rounded-lg border text-left transition-all cursor-pointer ${
-                      isSelected ? regMeta.theme.active : regMeta.theme.inactive
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold whitespace-nowrap">
-                        {regMeta.label}
-                      </span>
-                      {hasRegResult && (
-                        <span
-                          className={`text-[10px] font-mono font-semibold ${
-                            isSelected ? regMeta.theme.okActive : regMeta.theme.okInactive
-                          }`}
-                        >
-                          OK
-                        </span>
-                      )}
-                    </div>
-                    <div
-                      className={`text-[11px] truncate mt-0.5 ${
-                        isSelected ? regMeta.theme.subActive : regMeta.theme.subInactive
-                      }`}
-                    >
-                      {regMeta.subtitle}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </section>
-
-        {/* Active Incoterm + Régime Calculation Form & Result Panel */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-          <div className="lg:col-span-8 space-y-6">
-            {/* Form Parameters tailored to active Incoterm & Régime */}
-            <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-              <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50/70 flex items-center justify-between">
-                <h2 className="text-sm font-bold text-slate-900">
-                  Paramètres de calcul — {activeIncoterm} · {regimeConfig.label}
-                </h2>
-                <span className="text-xs text-slate-500">
-                  Taux · Frais applicables
+          {/* Régime Douanier Sub-Tabs under active Incoterm (023 + 312 first, none selected by default) */}
+          {activeIncoterm && (
+            <div className="pt-3 border-t border-slate-100">
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-xs font-semibold text-slate-700 flex items-center gap-2">
+                  <span>Régime Douanier — {activeIncoterm}</span>
+                  {!activeRegime && (
+                    <span className="text-[11px] font-semibold text-rose-600">* Obligatoire</span>
+                  )}
+                </span>
+                <span className="text-xs text-slate-400">
+                  {regimeConfig ? regimeConfig.subtitle : 'Choisissez le régime douanier'}
                 </span>
               </div>
-
-              <div className="p-5 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
-
-                {config.showAssurance && (
-                  <div>
-                    <label
-                      htmlFor={`assurance-${activeIncoterm}-${activeRegime}`}
-                      className="block text-xs font-medium text-slate-600 mb-1.5"
+              <div
+                role="tablist"
+                aria-label={`Régimes douaniers pour ${activeIncoterm}`}
+                className="grid grid-cols-2 sm:grid-cols-4 gap-2.5"
+              >
+                {REGIME_ORDER.map(reg => {
+                  const regMeta = REGIME_CONFIGS[reg];
+                  const isSelected = activeRegime === reg;
+                  const hasRegResult = tabStates[activeIncoterm][reg].result !== null;
+                  return (
+                    <button
+                      key={reg}
+                      role="tab"
+                      type="button"
+                      aria-selected={isSelected}
+                      onClick={() => setActiveRegime(reg)}
+                      className={`px-3.5 py-2.5 rounded-lg border text-left transition-all cursor-pointer ${
+                        isSelected ? regMeta.theme.active : regMeta.theme.inactive
+                      }`}
                     >
-                      Taux Assurance (%)
-                    </label>
-                    <input
-                      id={`assurance-${activeIncoterm}-${activeRegime}`}
-                      type="text"
-                      inputMode="decimal"
-                      value={rawInputs['log-assuranceTaux'] ?? ''}
-                      onChange={e => updateLogistics('assuranceTaux', e.target.value)}
-                      className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2.5 text-sm font-mono tabular-nums font-semibold text-slate-900 outline-none focus:border-blue-700 focus:ring-2 focus:ring-blue-700/10"
-                      placeholder="0,5"
-                    />
-                  </div>
-                )}
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold whitespace-nowrap">
+                          {regMeta.label}
+                        </span>
+                        {hasRegResult && (
+                          <span
+                            className={`text-[10px] font-mono font-semibold ${
+                              isSelected ? regMeta.theme.okActive : regMeta.theme.okInactive
+                            }`}
+                          >
+                            OK
+                          </span>
+                        )}
+                      </div>
+                      <div
+                        className={`text-[11px] truncate mt-0.5 ${
+                          isSelected ? regMeta.theme.subActive : regMeta.theme.subInactive
+                        }`}
+                      >
+                        {regMeta.subtitle}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </section>
 
-                {config.showAcconage && (
-                  <div>
-                    <label
-                      htmlFor={`acconage-${activeIncoterm}-${activeRegime}`}
-                      className="block text-xs font-medium text-slate-600 mb-1.5"
-                    >
-                      Acconage Global (MAD)
-                    </label>
-                    <input
-                      id={`acconage-${activeIncoterm}-${activeRegime}`}
-                      type="text"
-                      inputMode="decimal"
-                      value={rawInputs['log-royaltiesMAD'] ?? ''}
-                      onChange={e => updateLogistics('royaltiesMAD', e.target.value)}
-                      className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2.5 text-sm font-mono tabular-nums font-semibold text-emerald-800 outline-none focus:border-blue-700 focus:ring-2 focus:ring-blue-700/10"
-                      placeholder="2300"
-                    />
-                  </div>
-                )}
+        {/* Guided gate until Incoterm & Régime are selected */}
+        {!isReadyToCalculate || !config || !regimeConfig || !activeIncoterm || !activeRegime ? (
+          <section className="bg-white border border-slate-200 rounded-xl p-8 text-center space-y-4">
+            <h2 className="text-base font-bold text-slate-900">
+              Paramétrage obligatoire avant le calcul
+            </h2>
+            <p className="text-xs text-slate-500 max-w-xl mx-auto">
+              Pour démarrer le calcul de la Valeur en Douane, veuillez compléter les étapes obligatoires ci-dessous :
+            </p>
+            <div className="flex flex-wrap items-center justify-center gap-3 pt-1 text-xs">
+              <span
+                className={`px-3.5 py-2 rounded-lg border font-medium ${
+                  isTauxValid
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                    : 'bg-amber-50 border-amber-200 text-amber-900'
+                }`}
+              >
+                1. Taux de change (EUR / MAD) : {isTauxValid ? `${formatDecimal(globalTauxEurMad, 4)} DH` : 'À saisir'}
+              </span>
+              <span
+                className={`px-3.5 py-2 rounded-lg border font-medium ${
+                  activeIncoterm
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                    : 'bg-amber-50 border-amber-200 text-amber-900'
+                }`}
+              >
+                2. Incoterm : {activeIncoterm ? activeIncoterm : 'À sélectionner'}
+              </span>
+              <span
+                className={`px-3.5 py-2 rounded-lg border font-medium ${
+                  activeRegime
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                    : 'bg-amber-50 border-amber-200 text-amber-900'
+                }`}
+              >
+                3. Régime Douanier : {regimeConfig ? regimeConfig.label : 'À sélectionner'}
+              </span>
+            </div>
+          </section>
+        ) : (
+          /* Active Incoterm + Régime Calculation Form & Result Panel */
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+            <div className="lg:col-span-8 space-y-6">
+              {/* Form Parameters: Assurance & Acconage hidden from UI while active in calculation */}
+              <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+                <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50/70 flex items-center justify-between">
+                  <h2 className="text-sm font-bold text-slate-900">
+                    Paramètres de calcul — {activeIncoterm} · {regimeConfig.label}
+                  </h2>
+                  <span className="text-xs text-slate-500">
+                    {config.showFreight ? 'Fret applicable' : 'Calcul direct'}
+                  </span>
+                </div>
 
                 {config.showFreight && (
-                  <>
+                  <div className="p-5 grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
                       <label
                         htmlFor={`fretEur-${activeIncoterm}-${activeRegime}`}
@@ -1179,208 +1364,212 @@ const App: React.FC = () => {
                         placeholder="0"
                       />
                     </div>
-                  </>
+                  </div>
                 )}
+
+                {isCFR && (
+                  <div className="px-5 py-3 bg-amber-50 border-t border-amber-200/80 text-xs text-amber-900 flex items-center gap-2">
+                    <Info className="w-4 h-4 text-amber-700 shrink-0" />
+                    <span>
+                      Mode CFR : le fret est déjà inclus dans la valeur marchandise (non ajouté à la VD), tout en restant réparti par article et affiché dans le récapitulatif.
+                    </span>
+                  </div>
+                )}
+
+                {isCIF && (
+                  <div className="px-5 py-3 bg-blue-50 border-t border-blue-200/80 text-xs text-blue-900 flex items-center gap-2">
+                    <Info className="w-4 h-4 text-blue-700 shrink-0" />
+                    <span>
+                      Mode CIF : le fret et l’assurance (0,5% par défaut) restent actifs dans le calcul. Laissez le fret à 0 s’il est déjà inclus dans la facture CIF.
+                    </span>
+                  </div>
+                )}
+
+                {isDAT && (
+                  <div className="px-5 py-3.5 bg-emerald-50 text-xs text-emerald-900 flex items-center gap-2">
+                    <Package className="w-4 h-4 text-emerald-700 shrink-0" />
+                    <span>
+                      Mode DAT : calcul direct (Valeur € × Taux) + Assurance ({formatDecimal(logistics.assuranceTaux, 2)}%). Aucun fret ni acconage appliqué.
+                    </span>
+                  </div>
+                )}
+              </section>
+
+              {/* Articles Tables based on active Régime */}
+              {has023 && (
+                <ArticleTableCard
+                  type="023"
+                  title={hasAT ? 'Inventaire DUM 023 (Consommation)' : 'Inventaire Articles (DUM 023)'}
+                  list={articles023}
+                  config={config}
+                  totalGlobalPb={totalGlobalPb}
+                  logistics={logistics}
+                  rawInputs={rawInputs}
+                  autoFretById={autoFretById023}
+                  savedProducts={savedProducts}
+                  onRemoveSavedProduct={handleRemoveSavedProduct}
+                  onUpdate={updateArticle}
+                  onRemove={removeArticle}
+                  onAdd={addArticle}
+                />
+              )}
+
+              {hasAT && (
+                <ArticleTableCard
+                  type="AT"
+                  title={
+                    activeRegime === Regime.ONLY_311
+                      ? 'Inventaire Articles — DUM 311 (AT seule)'
+                      : `Inventaire ${atLabelShort}`
+                  }
+                  list={articlesAT}
+                  config={config}
+                  totalGlobalPb={totalGlobalPb}
+                  logistics={logistics}
+                  rawInputs={rawInputs}
+                  autoFretById={autoFretByIdAT}
+                  savedProducts={savedProducts}
+                  onRemoveSavedProduct={handleRemoveSavedProduct}
+                  onUpdate={updateArticle}
+                  onRemove={removeArticle}
+                  onAdd={addArticle}
+                />
+              )}
+
+              {/* Primary Actions */}
+              <div className="flex flex-col sm:flex-row gap-3">
+                <button
+                  type="button"
+                  onClick={handleCalculate}
+                  className="flex-1 py-3.5 px-6 rounded-xl font-bold text-white bg-[#1e3a8a] hover:bg-blue-800 transition-colors flex items-center justify-center gap-2.5 text-sm cursor-pointer"
+                >
+                  <Play className="w-4 h-4 fill-white" />
+                  Calculer la Valeur en Douane ({activeIncoterm} · {regimeConfig.label})
+                </button>
+                <button
+                  type="button"
+                  onClick={handleReset}
+                  className="px-5 py-3.5 rounded-xl font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 transition-colors flex items-center justify-center gap-2 text-sm cursor-pointer"
+                >
+                  <RotateCcw className="w-4 h-4" />
+                  Réinitialiser
+                </button>
+              </div>
+            </div>
+
+            {/* Sticky Calculation Summary Sidebar */}
+            <aside className="lg:col-span-4 space-y-4 lg:sticky lg:top-24">
+              <div className="bg-[#1e3a8a] text-white rounded-xl p-6 border border-blue-950/20">
+                <div className="flex items-center justify-between text-xs text-blue-200 mb-1">
+                  <span>Total Valeur en Douane</span>
+                  <span className="font-mono">{activeIncoterm} · {activeRegime}</span>
+                </div>
+                <div className="text-3xl font-bold font-mono tabular-nums text-amber-400 mt-1 mb-5">
+                  {result
+                    ? `${formatRounded(
+                        has023 && hasAT && result.regime023 && result.regimeAT
+                          ? Math.round(result.regime023.valeurDouaneTotal) +
+                            Math.round(result.regimeAT.valeurDouaneTotal)
+                          : result.totalValeurDouane
+                      )} DH`
+                    : '--- DH'}
+                </div>
+
+                <div className="space-y-2.5 pt-4 border-t border-white/15 text-xs">
+                  <div className="flex justify-between items-center">
+                    <span className="text-blue-200">Taux EUR / MAD (Global)</span>
+                    <span className="font-mono tabular-nums font-semibold text-amber-300">
+                      {isTauxValid ? `${formatDecimal(globalTauxEurMad, 4)} DH` : 'Non saisi'}
+                    </span>
+                  </div>
+
+                  <div className="flex justify-between items-center">
+                    <span className="text-blue-200">Contre-Valeur (MAD)</span>
+                    <span className="font-mono tabular-nums font-semibold">
+                      {result ? formatCurrency(result.totalValeurMAD) : '0,00 DH'}
+                    </span>
+                  </div>
+
+                  {!isDAT && (
+                    <div className="flex justify-between items-center">
+                      <span className="text-blue-200">
+                        {isCFR ? 'Fret Total (Inclus CFR)' : 'Fret Total (MAD)'}
+                      </span>
+                      <span className="font-mono tabular-nums font-semibold">
+                        {result ? formatCurrency(result.totalFretMAD) : '0,00 DH'}
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="flex justify-between items-center">
+                    <span className="text-blue-200">
+                      Assurance ({formatDecimal(logistics.assuranceTaux, 2)}%)
+                    </span>
+                    <span className="font-mono tabular-nums font-semibold">
+                      {result ? formatCurrency(result.totalAssuranceMAD) : '0,00 DH'}
+                    </span>
+                  </div>
+
+                  {!isDAT && (
+                    <div className="flex justify-between items-center">
+                      <span className="text-blue-200">Acconage (MAD)</span>
+                      <span className="font-mono tabular-nums font-semibold">
+                        {result ? formatCurrency(result.totalRoyaltiesMAD) : '0,00 DH'}
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="pt-2.5 border-t border-white/15 space-y-2">
+                    {has023 && (
+                      <div className="flex justify-between items-center">
+                        <span className="text-blue-100 font-medium">DUM 023</span>
+                        <span className="font-mono tabular-nums font-bold">
+                          {result?.regime023 ? `${formatRounded(result.regime023.valeurDouaneTotal)} DH` : '0 DH'}
+                        </span>
+                      </div>
+                    )}
+
+                    {hasAT && (
+                      <div className="flex justify-between items-center">
+                        <span className="text-emerald-200 font-medium">{atLabelShort}</span>
+                        <span className="font-mono tabular-nums font-bold text-emerald-300">
+                          {result?.regimeAT ? `${formatRounded(result.regimeAT.valeurDouaneTotal)} DH` : '0 DH'}
+                        </span>
+                      </div>
+                    )}
+
+                    <div className="flex justify-between items-center text-blue-200 pt-1">
+                      <span>{isCFR ? 'Poids Net Global' : 'Poids Brut Global'}</span>
+                      <span className="font-mono tabular-nums font-semibold">
+                        {formatDecimal(totalGlobalPb, 2)} KG
+                      </span>
+                    </div>
+                  </div>
+                </div>
               </div>
 
-              {isCFR && (
-                <div className="px-5 py-3 bg-amber-50 border-t border-amber-200/80 text-xs text-amber-900 flex items-center gap-2">
-                  <Info className="w-4 h-4 text-amber-700 shrink-0" />
-                  <span>
-                    Mode CFR : le fret, l’assurance (0,5% par défaut) et l’acconage restent actifs. Laissez le fret à 0 s’il est déjà inclus dans la facture CFR.
-                  </span>
-                </div>
-              )}
-
-              {isCIF && (
-                <div className="px-5 py-3 bg-blue-50 border-t border-blue-200/80 text-xs text-blue-900 flex items-center gap-2">
-                  <Info className="w-4 h-4 text-blue-700 shrink-0" />
-                  <span>
-                    Mode CIF : le fret et l’assurance (0,5% par défaut) restent modifiables. Laissez le fret à 0 s’il est déjà inclus dans la facture CIF.
-                  </span>
-                </div>
-              )}
-
-              {isDAT && (
-                <div className="px-5 py-3 bg-emerald-50 border-t border-emerald-200/80 text-xs text-emerald-900 flex items-center gap-2">
-                  <Package className="w-4 h-4 text-emerald-700 shrink-0" />
-                  <span>
-                    Mode DAT : calcul direct (Valeur € × Taux) + Assurance ({formatDecimal(logistics.assuranceTaux, 2)}%). Aucun fret ni acconage appliqué.
-                  </span>
-                </div>
-              )}
-            </section>
-
-            {/* Articles Tables based on active Régime */}
-            {has023 && (
-              <ArticleTableCard
-                type="023"
-                title={hasAT ? 'Inventaire DUM 023 (Consommation)' : 'Inventaire Articles (DUM 023)'}
-                list={articles023}
-                config={config}
-                totalGlobalPb={totalGlobalPb}
-                logistics={logistics}
-                rawInputs={rawInputs}
-                savedProducts={savedProducts}
-                onRemoveSavedProduct={handleRemoveSavedProduct}
-                onUpdate={updateArticle}
-                onRemove={removeArticle}
-                onAdd={addArticle}
-              />
-            )}
-
-            {hasAT && (
-              <ArticleTableCard
-                type="AT"
-                title={
-                  activeRegime === Regime.ONLY_311
-                    ? 'Inventaire Articles — DUM 311 (AT seule)'
-                    : `Inventaire ${atLabelShort}`
-                }
-                list={articlesAT}
-                config={config}
-                totalGlobalPb={totalGlobalPb}
-                logistics={logistics}
-                rawInputs={rawInputs}
-                savedProducts={savedProducts}
-                onRemoveSavedProduct={handleRemoveSavedProduct}
-                onUpdate={updateArticle}
-                onRemove={removeArticle}
-                onAdd={addArticle}
-              />
-            )}
-
-            {/* Primary Actions */}
-            <div className="flex flex-col sm:flex-row gap-3">
               <button
                 type="button"
-                onClick={handleCalculate}
-                className="flex-1 py-3.5 px-6 rounded-xl font-bold text-white bg-[#1e3a8a] hover:bg-blue-800 transition-colors flex items-center justify-center gap-2.5 text-sm cursor-pointer"
+                onClick={() => result && generatePDFReport(result, activeRegime, activeIncoterm)}
+                disabled={!result}
+                className="w-full py-3.5 px-5 rounded-xl font-bold text-sm flex items-center justify-center gap-2.5 bg-amber-500 text-slate-950 hover:bg-amber-400 disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed transition-colors cursor-pointer"
               >
-                <Play className="w-4 h-4 fill-white" />
-                Calculer la Valeur en Douane ({activeIncoterm} · {regimeConfig.label})
+                <FileDown className="w-4 h-4" />
+                Rapport PDF Professionnel
               </button>
-              <button
-                type="button"
-                onClick={handleReset}
-                className="px-5 py-3.5 rounded-xl font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 transition-colors flex items-center justify-center gap-2 text-sm cursor-pointer"
-              >
-                <RotateCcw className="w-4 h-4" />
-                Réinitialiser
-              </button>
-            </div>
+
+              <div className="bg-white border border-slate-200 rounded-xl p-4 text-xs text-slate-600 leading-relaxed space-y-1.5">
+                <div className="font-semibold text-slate-900">
+                  {activeIncoterm} · {regimeConfig.label}
+                </div>
+                <p>{config.description}</p>
+                <p className="text-slate-500">
+                  Produits mémorisés : {savedProducts.length} (enregistrés automatiquement à chaque calcul).
+                </p>
+              </div>
+            </aside>
           </div>
-
-          {/* Sticky Calculation Summary Sidebar */}
-          <aside className="lg:col-span-4 space-y-4 lg:sticky lg:top-24">
-            <div className="bg-[#1e3a8a] text-white rounded-xl p-6 border border-blue-950/20">
-              <div className="flex items-center justify-between text-xs text-blue-200 mb-1">
-                <span>Total Valeur en Douane</span>
-                <span className="font-mono">{activeIncoterm} · {activeRegime}</span>
-              </div>
-              <div className="text-3xl font-bold font-mono tabular-nums text-amber-400 mt-1 mb-5">
-                {result
-                  ? `${formatRounded(
-                      has023 && hasAT && result.regime023 && result.regimeAT
-                        ? Math.round(result.regime023.valeurDouaneTotal) +
-                          Math.round(result.regimeAT.valeurDouaneTotal)
-                        : result.totalValeurDouane
-                    )} DH`
-                  : '--- DH'}
-              </div>
-
-              <div className="space-y-2.5 pt-4 border-t border-white/15 text-xs">
-                <div className="flex justify-between items-center">
-                  <span className="text-blue-200">Taux EUR / MAD (Global)</span>
-                  <span className="font-mono tabular-nums font-semibold text-amber-300">
-                    {formatDecimal(globalTauxEurMad, 4)} DH
-                  </span>
-                </div>
-
-                <div className="flex justify-between items-center">
-                  <span className="text-blue-200">Contre-Valeur (MAD)</span>
-                  <span className="font-mono tabular-nums font-semibold">
-                    {result ? formatCurrency(result.totalValeurMAD) : '0,00 DH'}
-                  </span>
-                </div>
-
-                {!isDAT && (
-                  <div className="flex justify-between items-center">
-                    <span className="text-blue-200">Fret Total (MAD)</span>
-                    <span className="font-mono tabular-nums font-semibold">
-                      {result ? formatCurrency(result.totalFretMAD) : '0,00 DH'}
-                    </span>
-                  </div>
-                )}
-
-                <div className="flex justify-between items-center">
-                  <span className="text-blue-200">
-                    Assurance ({formatDecimal(logistics.assuranceTaux, 2)}%)
-                  </span>
-                  <span className="font-mono tabular-nums font-semibold">
-                    {result ? formatCurrency(result.totalAssuranceMAD) : '0,00 DH'}
-                  </span>
-                </div>
-
-                {!isDAT && (
-                  <div className="flex justify-between items-center">
-                    <span className="text-blue-200">Acconage (MAD)</span>
-                    <span className="font-mono tabular-nums font-semibold">
-                      {result ? formatCurrency(result.totalRoyaltiesMAD) : '0,00 DH'}
-                    </span>
-                  </div>
-                )}
-
-                <div className="pt-2.5 border-t border-white/15 space-y-2">
-                  {has023 && (
-                    <div className="flex justify-between items-center">
-                      <span className="text-blue-100 font-medium">DUM 023</span>
-                      <span className="font-mono tabular-nums font-bold">
-                        {result?.regime023 ? `${formatRounded(result.regime023.valeurDouaneTotal)} DH` : '0 DH'}
-                      </span>
-                    </div>
-                  )}
-
-                  {hasAT && (
-                    <div className="flex justify-between items-center">
-                      <span className="text-emerald-200 font-medium">{atLabelShort}</span>
-                      <span className="font-mono tabular-nums font-bold text-emerald-300">
-                        {result?.regimeAT ? `${formatRounded(result.regimeAT.valeurDouaneTotal)} DH` : '0 DH'}
-                      </span>
-                    </div>
-                  )}
-
-                  <div className="flex justify-between items-center text-blue-200 pt-1">
-                    <span>{isCFR ? 'Poids Net Global' : 'Poids Brut Global'}</span>
-                    <span className="font-mono tabular-nums font-semibold">
-                      {formatDecimal(totalGlobalPb, 2)} KG
-                    </span>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => result && generatePDFReport(result, activeRegime, activeIncoterm)}
-              disabled={!result}
-              className="w-full py-3.5 px-5 rounded-xl font-bold text-sm flex items-center justify-center gap-2.5 bg-amber-500 text-slate-950 hover:bg-amber-400 disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed transition-colors cursor-pointer"
-            >
-              <FileDown className="w-4 h-4" />
-              Rapport PDF Professionnel
-            </button>
-
-            <div className="bg-white border border-slate-200 rounded-xl p-4 text-xs text-slate-600 leading-relaxed space-y-1.5">
-              <div className="font-semibold text-slate-900">
-                {activeIncoterm} · {regimeConfig.label}
-              </div>
-              <p>{config.description}</p>
-              <p className="text-slate-500">
-                Produits mémorisés : {savedProducts.length} (enregistrés automatiquement à chaque calcul).
-              </p>
-            </div>
-          </aside>
-        </div>
+        )}
       </main>
 
       <footer className="max-w-7xl w-full mx-auto px-6 py-8 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500">

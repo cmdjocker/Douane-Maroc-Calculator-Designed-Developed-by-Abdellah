@@ -15,10 +15,10 @@ export const calculateCustoms = (
   const activeArticles023 = has023 ? articles023 : [];
   const activeArticlesAT = hasAT ? articlesAT : [];
 
+  const isCFR = incoterm === Incoterm.CFR;
   const isDAT = incoterm === Incoterm.DAT;
 
   const hasFreightInForm = !isDAT;
-  const excludeFretFromVD = isDAT;
   const hasAcconage = !isDAT;
 
   const totalPb023 = activeArticles023.reduce((sum, a) => sum + (a.poidsBrut || 0), 0);
@@ -46,7 +46,6 @@ export const calculateCustoms = (
       }
 
       const royaltiesArtMAD = hasAcconage ? (art.poidsBrut || 0) * royaltiesPerKg : 0;
-      const fretForVD = excludeFretFromVD ? 0 : fretArtMAD;
 
       let baseAssurance = 0;
       let assuranceArtMAD = 0;
@@ -56,10 +55,16 @@ export const calculateCustoms = (
         baseAssurance = cvMAD;
         assuranceArtMAD = baseAssurance * (assuranceTaux / 100);
         vdArt = cvMAD + assuranceArtMAD;
-      } else {
-        baseAssurance = cvMAD + fretForVD;
+      } else if (isCFR) {
+        // En CFR, le fret est déjà inclus dans la valeur marchandise (CV) :
+        // on conserve fretArtMAD pour l'affichage et la répartition, sans l'ajouter à la VD.
+        baseAssurance = cvMAD;
         assuranceArtMAD = baseAssurance * (assuranceTaux / 100);
-        vdArt = cvMAD + fretForVD + assuranceArtMAD + royaltiesArtMAD;
+        vdArt = cvMAD + assuranceArtMAD + royaltiesArtMAD;
+      } else {
+        baseAssurance = cvMAD + fretArtMAD;
+        assuranceArtMAD = baseAssurance * (assuranceTaux / 100);
+        vdArt = cvMAD + fretArtMAD + assuranceArtMAD + royaltiesArtMAD;
       }
 
       return {
@@ -85,7 +90,7 @@ export const calculateCustoms = (
       valeurMAD: results.reduce((sum, r) => sum + r.contreValeurMAD, 0),
       poidsBrut: original.reduce((sum, a) => sum + (a.poidsBrut || 0), 0),
       poidsNet: original.reduce((sum, a) => sum + (a.poidsNet || 0), 0),
-      fretMAD: results.reduce((sum, r) => sum + (excludeFretFromVD ? 0 : r.fretProRataMAD), 0),
+      fretMAD: results.reduce((sum, r) => sum + (isDAT ? 0 : r.fretProRataMAD), 0),
       assuranceMAD: results.reduce((sum, r) => sum + r.assuranceMAD, 0),
       royaltiesMAD: results.reduce((sum, r) => sum + r.partRoyaltiesMAD, 0),
       valeurDouaneTotal: results.reduce((sum, r) => sum + r.valeurDouaneArticle, 0)
@@ -119,8 +124,8 @@ export const calculateCustoms = (
 
 export const formatCurrency = (val: number) => {
   const formatted = new Intl.NumberFormat('fr-FR', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2
+    minimumFractionDigits: 3,
+    maximumFractionDigits: 3
   }).format(val || 0);
   return `${formatted.replace(/[\u00A0\u202F]/g, ' ')} DH`;
 };
