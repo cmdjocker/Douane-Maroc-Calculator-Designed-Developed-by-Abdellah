@@ -15,11 +15,10 @@ export const calculateCustoms = (
   const activeArticles023 = has023 ? articles023 : [];
   const activeArticlesAT = hasAT ? articlesAT : [];
 
-  const isCFR = incoterm === Incoterm.CFR;
   const isDAT = incoterm === Incoterm.DAT;
 
   const hasFreightInForm = !isDAT;
-  const excludeFretFromVD = isCFR || isDAT;
+  const excludeFretFromVD = isDAT;
   const hasAcconage = !isDAT;
 
   const totalPb023 = activeArticles023.reduce((sum, a) => sum + (a.poidsBrut || 0), 0);
@@ -57,10 +56,6 @@ export const calculateCustoms = (
         baseAssurance = cvMAD;
         assuranceArtMAD = baseAssurance * (assuranceTaux / 100);
         vdArt = cvMAD + assuranceArtMAD;
-      } else if (isCFR) {
-        baseAssurance = cvMAD;
-        assuranceArtMAD = baseAssurance * (assuranceTaux / 100);
-        vdArt = cvMAD + assuranceArtMAD + royaltiesArtMAD;
       } else {
         baseAssurance = cvMAD + fretForVD;
         assuranceArtMAD = baseAssurance * (assuranceTaux / 100);

@@ -79,9 +79,9 @@ const INCOTERM_CONFIGS: Record<Incoterm, IncotermMeta> = {
   [Incoterm.CFR]: {
     code: Incoterm.CFR,
     label: 'Cost and Freight',
-    formula: 'VD = (Valeur € × Taux) + Assurance (0,5% sur CV) + Acconage · Fret exclu',
+    formula: 'VD = (Valeur € × Taux) + Fret + Assurance (0,5% sur CV + Fret) + Acconage',
     description:
-      'Le fret est déjà inclus dans la valeur facture et reste exclu du calcul de la VD.',
+      'Calcul standard avec fret, assurance (0,5% par défaut) et acconage. Laissez le fret à 0 s’il est déjà inclus dans la facture.',
     showFreight: true,
     showAcconage: true,
     showAssurance: true,
@@ -367,7 +367,6 @@ const ArticleTableCard: React.FC<ArticleTableCardProps> = ({
 }) => {
   const isAT = type === 'AT';
   const isDAT = config.code === Incoterm.DAT;
-  const isCFR = config.code === Incoterm.CFR;
 
   return (
     <section className="bg-white border border-slate-200 rounded-xl">
@@ -442,7 +441,7 @@ const ArticleTableCard: React.FC<ArticleTableCardProps> = ({
                 {config.showFreight && (
                   <div className="md:col-span-2">
                     <label className="block text-xs font-medium text-slate-500 mb-1">
-                      {isCFR ? 'Fret réf. (€)' : 'Fret (€)'}
+                      Fret (€)
                     </label>
                     <input
                       type="text"
@@ -1150,7 +1149,7 @@ const App: React.FC = () => {
                         htmlFor={`fretEur-${activeIncoterm}-${activeRegime}`}
                         className="block text-xs font-medium text-slate-600 mb-1.5"
                       >
-                        {isCFR ? 'Fret Global réf. (€)' : 'Fret Global (€)'}
+                        Fret Global (€)
                       </label>
                       <input
                         id={`fretEur-${activeIncoterm}-${activeRegime}`}
@@ -1168,7 +1167,7 @@ const App: React.FC = () => {
                         htmlFor={`fretMad-${activeIncoterm}-${activeRegime}`}
                         className="block text-xs font-medium text-slate-600 mb-1.5"
                       >
-                        {isCFR ? 'Fret Global réf. (MAD)' : 'Fret Global (MAD)'}
+                        Fret Global (MAD)
                       </label>
                       <input
                         id={`fretMad-${activeIncoterm}-${activeRegime}`}
@@ -1188,7 +1187,7 @@ const App: React.FC = () => {
                 <div className="px-5 py-3 bg-amber-50 border-t border-amber-200/80 text-xs text-amber-900 flex items-center gap-2">
                   <Info className="w-4 h-4 text-amber-700 shrink-0" />
                   <span>
-                    Mode CFR : le fret est déjà inclus dans la valeur marchandise et est exclu du calcul de la Valeur en Douane.
+                    Mode CFR : le fret, l’assurance (0,5% par défaut) et l’acconage restent actifs. Laissez le fret à 0 s’il est déjà inclus dans la facture CFR.
                   </span>
                 </div>
               )}
@@ -1305,7 +1304,7 @@ const App: React.FC = () => {
                   </span>
                 </div>
 
-                {!isDAT && !isCFR && (
+                {!isDAT && (
                   <div className="flex justify-between items-center">
                     <span className="text-blue-200">Fret Total (MAD)</span>
                     <span className="font-mono tabular-nums font-semibold">

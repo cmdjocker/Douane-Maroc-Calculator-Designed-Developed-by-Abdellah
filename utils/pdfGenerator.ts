@@ -82,11 +82,7 @@ export const generatePDFReport = (
         : ['ÉLÉMENTS DE CALCUL', 'DUM 023', 'TOTAL GÉNÉRAL']
   ];
 
-  const fretLabel = isCFR
-    ? 'Fret (MAD) — Inclus / Exclu VD'
-    : isDAT
-      ? 'Fret (MAD) — Inclus'
-      : 'Fret (MAD)';
+  const fretLabel = 'Fret (MAD)';
 
   const makeSummaryRow = (
     label: string,
@@ -230,7 +226,7 @@ export const generatePDFReport = (
     doc.text(title, 15, yPos);
     yPos += 4;
 
-    const showFretCol = !isDAT && !isCFR;
+    const showFretCol = !isDAT;
     const showAcconageCol = !isDAT;
 
     const headCols = ['Art.', 'Désignation', 'Valeur (€)', 'CV (MAD)'];
