@@ -169,11 +169,11 @@ const INCOTERM_CONFIGS: Record<Incoterm, IncotermMeta> = {
   [Incoterm.DAT]: {
     code: Incoterm.DAT,
     label: 'Delivered at Terminal',
-    formula: 'VD = (Valeur € × Taux) + Assurance (Valeur € × Taux × 0,5%) · Sans Acconage',
+    formula: 'VD = (Valeur € × Taux) + Assurance (Valeur € × Taux × 0,5%) + Acconage (optionnel)',
     description:
-      'Rendu au terminal : calcul basé uniquement sur la contre-valeur et l’assurance (0,5%), sans fret ni acconage.',
+      'Rendu au terminal : calcul basé sur la contre-valeur et l’assurance (0,5%), sans fret, avec acconage optionnel (0 par défaut).',
     showFreight: false,
-    showAcconage: false,
+    showAcconage: true,
     showAssurance: true,
     defaultAssuranceTaux: 0.5,
     defaultRoyaltiesMAD: 0,
@@ -457,7 +457,7 @@ const ArticleTableCard: React.FC<ArticleTableCardProps> = ({
             config.showAcconage && totalGlobalPb > 0
               ? (logistics.royaltiesMAD / totalGlobalPb) * (art.poidsBrut || 0)
               : 0;
-          const vdDatPreview = cvMAD + assuranceArt;
+          const vdDatPreview = cvMAD + assuranceArt + acconageArt;
 
           return (
             <div
@@ -593,7 +593,7 @@ const ArticleTableCard: React.FC<ArticleTableCardProps> = ({
                   />
                 </div>
 
-                {isDAT ? (
+                {isDAT && (logistics.royaltiesMAD || 0) <= 0 ? (
                   <div className="md:col-span-3">
                     <label className="block text-xs font-medium text-slate-500 mb-1">
                       Assurance {formatDecimal(logistics.assuranceTaux, 2)}% · VD Estimée
@@ -1372,56 +1372,83 @@ const App: React.FC = () => {
           /* Active Incoterm + Régime Calculation Form & Result Panel */
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
             <div className="lg:col-span-8 space-y-6">
-              {/* Form Parameters: Assurance & Acconage hidden from UI while active in calculation */}
+              {/* Form Parameters: Assurance remains hidden while active; Acconage is editable across all Incoterms */}
               <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
                 <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50/70 flex items-center justify-between">
                   <h2 className="text-sm font-bold text-slate-900">
                     Paramètres de calcul — {activeIncoterm} · {regimeConfig.label}
                   </h2>
                   <span className="text-xs text-slate-500">
-                    {config.showFreight ? 'Fret applicable' : 'Calcul direct'}
+                    {config.showFreight ? 'Fret & Acconage applicables' : 'Acconage optionnel'}
                   </span>
                 </div>
 
-                {config.showFreight && (
-                  <div className="p-5 grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label
-                        htmlFor={`fretEur-${activeIncoterm}-${activeRegime}`}
-                        className="block text-xs font-medium text-slate-600 mb-1.5"
-                      >
-                        Fret Global (€)
-                      </label>
-                      <input
-                        id={`fretEur-${activeIncoterm}-${activeRegime}`}
-                        type="text"
-                        inputMode="decimal"
-                        value={rawInputs['log-fretGlobalEUR'] ?? ''}
-                        onChange={e => updateLogistics('fretGlobalEUR', e.target.value)}
-                        className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2.5 text-sm font-mono tabular-nums text-slate-900 outline-none focus:border-blue-700 focus:ring-2 focus:ring-blue-700/10"
-                        placeholder="0"
-                      />
-                    </div>
+                <div
+                  className={`p-5 grid grid-cols-1 gap-4 ${
+                    config.showFreight ? 'sm:grid-cols-3' : 'sm:grid-cols-2'
+                  }`}
+                >
+                  {config.showFreight && (
+                    <>
+                      <div>
+                        <label
+                          htmlFor={`fretEur-${activeIncoterm}-${activeRegime}`}
+                          className="block text-xs font-medium text-slate-600 mb-1.5"
+                        >
+                          Fret Global (€)
+                        </label>
+                        <input
+                          id={`fretEur-${activeIncoterm}-${activeRegime}`}
+                          type="text"
+                          inputMode="decimal"
+                          value={rawInputs['log-fretGlobalEUR'] ?? ''}
+                          onChange={e => updateLogistics('fretGlobalEUR', e.target.value)}
+                          className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2.5 text-sm font-mono tabular-nums text-slate-900 outline-none focus:border-blue-700 focus:ring-2 focus:ring-blue-700/10"
+                          placeholder="0"
+                        />
+                      </div>
 
-                    <div>
-                      <label
-                        htmlFor={`fretMad-${activeIncoterm}-${activeRegime}`}
-                        className="block text-xs font-medium text-slate-600 mb-1.5"
-                      >
-                        Fret Global (MAD)
-                      </label>
-                      <input
-                        id={`fretMad-${activeIncoterm}-${activeRegime}`}
-                        type="text"
-                        inputMode="decimal"
-                        value={rawInputs['log-fretGlobalMAD'] ?? ''}
-                        onChange={e => updateLogistics('fretGlobalMAD', e.target.value)}
-                        className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2.5 text-sm font-mono tabular-nums text-slate-900 outline-none focus:border-blue-700 focus:ring-2 focus:ring-blue-700/10"
-                        placeholder="0"
-                      />
-                    </div>
+                      <div>
+                        <label
+                          htmlFor={`fretMad-${activeIncoterm}-${activeRegime}`}
+                          className="block text-xs font-medium text-slate-600 mb-1.5"
+                        >
+                          Fret Global (MAD)
+                        </label>
+                        <input
+                          id={`fretMad-${activeIncoterm}-${activeRegime}`}
+                          type="text"
+                          inputMode="decimal"
+                          value={rawInputs['log-fretGlobalMAD'] ?? ''}
+                          onChange={e => updateLogistics('fretGlobalMAD', e.target.value)}
+                          className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2.5 text-sm font-mono tabular-nums text-slate-900 outline-none focus:border-blue-700 focus:ring-2 focus:ring-blue-700/10"
+                          placeholder="0"
+                        />
+                      </div>
+                    </>
+                  )}
+
+                  <div>
+                    <label
+                      htmlFor={`acconage-${activeIncoterm}-${activeRegime}`}
+                      className="block text-xs font-medium text-slate-600 mb-1.5"
+                    >
+                      Acconage Global (MAD)
+                      <span className="ml-1.5 text-[11px] font-normal text-slate-400">
+                        (optionnel)
+                      </span>
+                    </label>
+                    <input
+                      id={`acconage-${activeIncoterm}-${activeRegime}`}
+                      type="text"
+                      inputMode="decimal"
+                      value={rawInputs['log-royaltiesMAD'] ?? ''}
+                      onChange={e => updateLogistics('royaltiesMAD', e.target.value)}
+                      className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2.5 text-sm font-mono tabular-nums text-slate-900 outline-none focus:border-blue-700 focus:ring-2 focus:ring-blue-700/10"
+                      placeholder="0"
+                    />
                   </div>
-                )}
+                </div>
 
                 {isCFR && (
                   <div className="px-5 py-3 bg-amber-50 border-t border-amber-200/80 text-xs text-amber-900 flex items-center gap-2">
@@ -1442,10 +1469,10 @@ const App: React.FC = () => {
                 )}
 
                 {isDAT && (
-                  <div className="px-5 py-3.5 bg-emerald-50 text-xs text-emerald-900 flex items-center gap-2">
+                  <div className="px-5 py-3 bg-emerald-50 border-t border-emerald-200/80 text-xs text-emerald-900 flex items-center gap-2">
                     <Package className="w-4 h-4 text-emerald-700 shrink-0" />
                     <span>
-                      Mode DAT : calcul direct (Valeur € × Taux) + Assurance ({formatDecimal(logistics.assuranceTaux, 2)}%). Aucun fret ni acconage appliqué.
+                      Mode DAT : calcul direct (Valeur € × Taux) + Assurance ({formatDecimal(logistics.assuranceTaux, 2)}%) + Acconage si saisi. Aucun fret appliqué.
                     </span>
                   </div>
                 )}
@@ -1566,7 +1593,7 @@ const App: React.FC = () => {
                     </span>
                   </div>
 
-                  {!isDAT && (
+                  {(!isDAT || logistics.royaltiesMAD > 0 || (result?.totalRoyaltiesMAD ?? 0) > 0) && (
                     <div className="flex justify-between items-center">
                       <span className="text-blue-200">Acconage (MAD)</span>
                       <span className="font-mono tabular-nums font-semibold">

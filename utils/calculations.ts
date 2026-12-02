@@ -19,7 +19,7 @@ export const calculateCustoms = (
   const isDAT = incoterm === Incoterm.DAT;
 
   const hasFreightInForm = !isDAT;
-  const hasAcconage = !isDAT;
+  const hasAcconage = (royaltiesMAD || 0) > 0;
 
   const totalPb023 = activeArticles023.reduce((sum, a) => sum + (a.poidsBrut || 0), 0);
   const totalPbAT = activeArticlesAT.reduce((sum, a) => sum + (a.poidsBrut || 0), 0);
@@ -54,7 +54,7 @@ export const calculateCustoms = (
       if (isDAT) {
         baseAssurance = cvMAD;
         assuranceArtMAD = baseAssurance * (assuranceTaux / 100);
-        vdArt = cvMAD + assuranceArtMAD;
+        vdArt = cvMAD + assuranceArtMAD + royaltiesArtMAD;
       } else if (isCFR) {
         // En CFR, le fret est déjà inclus dans la valeur marchandise (CV) :
         // on conserve fretArtMAD pour l'affichage et la répartition, sans l'ajouter à la VD.

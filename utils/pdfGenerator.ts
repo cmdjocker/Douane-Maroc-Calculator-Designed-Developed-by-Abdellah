@@ -137,7 +137,8 @@ export const generatePDFReport = (
     )
   );
 
-  if (!isDAT) {
+  const includeAcconageInPDF = !isDAT || result.totalRoyaltiesMAD > 0;
+  if (includeAcconageInPDF) {
     rows.push(
       makeSummaryRow(
         'Acconage (MAD)',
@@ -258,7 +259,7 @@ export const generatePDFReport = (
     nextDetailY += 4;
 
     const showFretCol = !isDAT;
-    const showAcconageCol = !isDAT;
+    const showAcconageCol = includeAcconageInPDF;
     const weightColHeader = isCFR ? 'Poids Net' : 'Poids Brut';
 
     const headCols = ['Art.', 'Désignation', weightColHeader, 'Valeur (€)'];
@@ -381,7 +382,7 @@ export const generatePDFReport = (
     `Marchandise: ${fmtEUR(result.totalValeurEUR)}`,
     `Assurance: ${fmtExactMAD(result.totalAssuranceMAD)}`
   ];
-  if (!isDAT) metaParts.push(`Acconage: ${fmtExactMAD(result.totalRoyaltiesMAD)}`);
+  if (includeAcconageInPDF) metaParts.push(`Acconage: ${fmtExactMAD(result.totalRoyaltiesMAD)}`);
   doc.text(metaParts.join('  ·  '), 20, yPos + 15);
 
   doc.setTextColor(...navyBlue);
