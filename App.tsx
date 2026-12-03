@@ -29,6 +29,7 @@ import {
 } from './utils/calculations';
 import { generatePDFReport } from './utils/pdfGenerator';
 import { DesignationCombobox } from './components/DesignationCombobox';
+import { IncotermCalculationDiagram } from './components/IncotermCalculationDiagram';
 import { fetchLiveEurMadRate } from './utils/exchangeRate';
 
 interface TabColorTheme {
@@ -1652,6 +1653,28 @@ const App: React.FC = () => {
               </div>
             </aside>
           </div>
+        )}
+
+        {activeIncoterm && config && (
+          <IncotermCalculationDiagram
+            incoterm={activeIncoterm}
+            regime={activeRegime}
+            tauxEurMad={globalTauxEurMad}
+            logistics={
+              currentTab
+                ? logistics
+                : {
+                    fretGlobalEUR: config.defaultFretGlobalEUR,
+                    fretGlobalMAD: Number((config.defaultFretGlobalEUR * globalTauxEurMad).toFixed(3)),
+                    assuranceTaux: config.defaultAssuranceTaux,
+                    royaltiesMAD: config.defaultRoyaltiesMAD,
+                    tauxEurMad: globalTauxEurMad
+                  }
+            }
+            articles023={articles023}
+            articlesAT={articlesAT}
+            result={result}
+          />
         )}
       </main>
 
